@@ -1,0 +1,622 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>S25+ Browser Camera Test</title>
+  <style>
+    :root {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color-scheme: light dark;
+      --border: rgba(128, 128, 128, .35);
+      --panel: rgba(128, 128, 128, .10);
+      --good: rgba(30, 160, 60, .16);
+      --warn: rgba(230, 170, 0, .18);
+      --bad: rgba(210, 40, 40, .16);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 16px;
+      line-height: 1.35;
+      max-width: 1100px;
+      margin-inline: auto;
+    }
+
+    h1 { font-size: 1.35rem; margin: 0 0 8px; }
+    h2 { font-size: 1.05rem; margin: 20px 0 8px; }
+
+    p, li { max-width: 75rem; }
+
+    code {
+      background: var(--panel);
+      padding: 0 .25em;
+      border-radius: .25em;
+    }
+
+    .panel {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+      margin: 12px 0;
+      background: var(--panel);
+    }
+
+    .status {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px;
+      margin: 12px 0;
+      background: var(--good);
+      overflow-wrap: anywhere;
+    }
+
+    .status.error { background: var(--bad); }
+    .status.warn { background: var(--warn); }
+
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      margin: 10px 0;
+    }
+
+    button, select, input {
+      font: inherit;
+      padding: 9px 11px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: Canvas;
+      color: CanvasText;
+    }
+
+    button { cursor: pointer; }
+    button:disabled { opacity: .45; cursor: not-allowed; }
+
+    select { max-width: 100%; }
+
+    video {
+      width: 100%;
+      max-height: 52vh;
+      background: #000;
+      border-radius: 14px;
+      object-fit: contain;
+      display: block;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 12px;
+    }
+
+    @media (min-width: 780px) {
+      .grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    }
+
+    .device {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px;
+      margin: 8px 0;
+      background: Canvas;
+    }
+
+    .device small {
+      display: block;
+      overflow-wrap: anywhere;
+      opacity: .82;
+    }
+
+    pre {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      background: rgba(0, 0, 0, .07);
+      padding: 10px;
+      border-radius: 8px;
+      font-size: 12px;
+      max-height: 44vh;
+      overflow: auto;
+    }
+
+    canvas {
+      max-width: 100%;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #000;
+      display: none;
+    }
+
+    .muted { opacity: .78; }
+  </style>
+</head>
+<body>
+  <h1>S25+ Browser Camera Test</h1>
+
+  <p>
+    This page tests how the browser exposes the Samsung S25+ cameras to web apps.
+    It uses only the browser <code>MediaDevices</code> API:
+    <code>getUserMedia()</code>, <code>enumerateDevices()</code>,
+    exact <code>deviceId</code> selection, <code>facingMode</code>, and optional track <code>zoom</code>.
+  </p>
+
+  <div id="secureContextWarning" class="status warn" hidden>
+    Camera access normally requires HTTPS or localhost. Serve this page through GitHub Pages or another HTTPS host on the phone.
+  </div>
+
+  <section class="panel">
+    <h2>Suggested S25+ test flow</h2>
+    <ol>
+      <li>Open this page on the S25+ in Chrome.</li>
+      <li>Tap <strong>Request permission + enumerate</strong>.</li>
+      <li>Open each listed rear-looking camera with <strong>Open this camera</strong>.</li>
+      <li>Compare the preview. The <strong>0.6× ultrawide</strong> has a much wider field of view. The <strong>1× main</strong> is narrower than 0.6× and wider than telephoto.</li>
+      <li>When the preview is the true 1× camera, tap <strong>Save selected as 1× candidate</strong>.</li>
+      <li>Then test <strong>Open saved 1×</strong>, <strong>Open rear: facingMode exact</strong>, and <strong>Apply zoom = 1</strong>.</li>
+    </ol>
+  </section>
+
+  <video id="video" autoplay playsinline muted></video>
+
+  <div class="row">
+    <button id="btnPermission">Request permission + enumerate</button>
+    <button id="btnEnumerate">Enumerate cameras</button>
+    <button id="btnOpenRearIdeal">Open rear: facingMode ideal</button>
+    <button id="btnOpenRearExact">Open rear: facingMode exact</button>
+    <button id="btnStop">Stop stream</button>
+  </div>
+
+  <div class="row">
+    <label for="cameraSelect">Camera:</label>
+    <select id="cameraSelect"></select>
+    <button id="btnOpenSelected">Open selected by exact deviceId</button>
+    <button id="btnSave1x">Save selected as 1× candidate</button>
+    <button id="btnOpenSaved1x">Open saved 1×</button>
+  </div>
+
+  <div class="row">
+    <span id="saved1x" class="muted">Saved 1× candidate: none</span>
+  </div>
+
+  <div class="row">
+    <button id="btnZoom1">Apply zoom = 1</button>
+    <label for="zoomSlider">Zoom:</label>
+    <input id="zoomSlider" type="range" min="1" max="1" step="0.1" value="1" disabled />
+    <span id="zoomReadout" class="muted">not exposed</span>
+  </div>
+
+  <div class="row">
+    <button id="btnSnapshot">Take snapshot</button>
+    <button id="btnCopyReport">Copy report</button>
+    <button id="btnClearLog">Clear log</button>
+  </div>
+
+  <canvas id="snapshot"></canvas>
+
+  <div id="status" class="status">Ready.</div>
+
+  <div class="grid">
+    <section>
+      <h2>Enumerated video inputs</h2>
+      <div id="deviceList" class="panel">No cameras enumerated yet.</div>
+    </section>
+
+    <section>
+      <h2>Current track</h2>
+      <pre id="trackInfo">No active video track.</pre>
+    </section>
+  </div>
+
+  <h2>Log</h2>
+  <pre id="log"></pre>
+
+  <script>
+    const els = {
+      video: document.getElementById('video'),
+      snapshot: document.getElementById('snapshot'),
+      secureContextWarning: document.getElementById('secureContextWarning'),
+      status: document.getElementById('status'),
+      log: document.getElementById('log'),
+      deviceList: document.getElementById('deviceList'),
+      cameraSelect: document.getElementById('cameraSelect'),
+      trackInfo: document.getElementById('trackInfo'),
+      zoomSlider: document.getElementById('zoomSlider'),
+      zoomReadout: document.getElementById('zoomReadout'),
+      saved1x: document.getElementById('saved1x'),
+
+      btnPermission: document.getElementById('btnPermission'),
+      btnEnumerate: document.getElementById('btnEnumerate'),
+      btnOpenRearIdeal: document.getElementById('btnOpenRearIdeal'),
+      btnOpenRearExact: document.getElementById('btnOpenRearExact'),
+      btnStop: document.getElementById('btnStop'),
+      btnOpenSelected: document.getElementById('btnOpenSelected'),
+      btnSave1x: document.getElementById('btnSave1x'),
+      btnOpenSaved1x: document.getElementById('btnOpenSaved1x'),
+      btnZoom1: document.getElementById('btnZoom1'),
+      btnSnapshot: document.getElementById('btnSnapshot'),
+      btnCopyReport: document.getElementById('btnCopyReport'),
+      btnClearLog: document.getElementById('btnClearLog')
+    };
+
+    const SAVED_1X_KEY = 's25plus-camera-test.saved1xDeviceId.v1';
+    let currentStream = null;
+    let videoInputs = [];
+    let lastReport = {};
+
+    els.secureContextWarning.hidden = window.isSecureContext;
+
+    function escapeHtml(value) {
+      return String(value ?? '').replace(/[&<>"']/g, ch => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;'
+      }[ch]));
+    }
+
+    function json(value) {
+      try {
+        return JSON.stringify(value, null, 2);
+      } catch {
+        return String(value);
+      }
+    }
+
+    function log(...args) {
+      const line = args.map(arg => typeof arg === 'string' ? arg : json(arg)).join(' ');
+      els.log.textContent = `[${new Date().toLocaleTimeString()}] ${line}\n` + els.log.textContent;
+      console.log(...args);
+    }
+
+    function setStatus(text, kind = 'ok') {
+      els.status.textContent = text;
+      els.status.className = `status ${kind === 'error' ? 'error' : kind === 'warn' ? 'warn' : ''}`;
+      log(text);
+    }
+
+    function getCurrentTrack() {
+      return currentStream?.getVideoTracks?.()[0] ?? null;
+    }
+
+    function stopCurrentStream() {
+      if (currentStream) {
+        currentStream.getTracks().forEach(track => track.stop());
+        currentStream = null;
+      }
+
+      els.video.srcObject = null;
+      updateTrackInfo();
+      setZoomUi();
+    }
+
+    function refreshSaved1xUi() {
+      const saved = localStorage.getItem(SAVED_1X_KEY);
+      els.saved1x.textContent = saved
+        ? `Saved 1× candidate: ${saved.slice(0, 32)}…`
+        : 'Saved 1× candidate: none';
+    }
+
+    function setZoomUi(capabilities, settings = {}) {
+      const zoom = capabilities?.zoom;
+
+      if (!zoom) {
+        els.zoomSlider.disabled = true;
+        els.zoomSlider.min = '1';
+        els.zoomSlider.max = '1';
+        els.zoomSlider.step = '0.1';
+        els.zoomSlider.value = '1';
+        els.zoomReadout.textContent = 'not exposed';
+        return;
+      }
+
+      const min = Number(zoom.min ?? 1);
+      const max = Number(zoom.max ?? min);
+      const step = Number(zoom.step ?? 0.1);
+      const current = Number(settings.zoom ?? min);
+
+      els.zoomSlider.disabled = false;
+      els.zoomSlider.min = String(min);
+      els.zoomSlider.max = String(max);
+      els.zoomSlider.step = String(step || 0.1);
+      els.zoomSlider.value = String(current);
+      els.zoomReadout.textContent = `current ${current}; range ${min}–${max}; step ${step || 0.1}`;
+    }
+
+    function updateTrackInfo() {
+      const track = getCurrentTrack();
+
+      if (!track) {
+        els.trackInfo.textContent = 'No active video track.';
+        return;
+      }
+
+      const settings = typeof track.getSettings === 'function' ? track.getSettings() : {};
+      const capabilities = typeof track.getCapabilities === 'function' ? track.getCapabilities() : {};
+      const constraints = typeof track.getConstraints === 'function' ? track.getConstraints() : {};
+
+      lastReport.currentTrack = {
+        label: track.label,
+        readyState: track.readyState,
+        settings,
+        capabilities,
+        constraints
+      };
+
+      els.trackInfo.textContent = json(lastReport.currentTrack);
+      setZoomUi(capabilities, settings);
+    }
+
+    function makeBaseReport() {
+      return {
+        timestamp: new Date().toISOString(),
+        location: location.href,
+        secureContext: window.isSecureContext,
+        userAgent: navigator.userAgent,
+        platform: navigator.platform,
+        mediaDevicesAvailable: Boolean(navigator.mediaDevices),
+        supportedConstraints: navigator.mediaDevices?.getSupportedConstraints?.() ?? {},
+        videoInputs: videoInputs.map((d, index) => ({
+          index,
+          label: d.label,
+          deviceId: d.deviceId,
+          groupId: d.groupId
+        })),
+        currentTrack: lastReport.currentTrack ?? null,
+        saved1xDeviceId: localStorage.getItem(SAVED_1X_KEY)
+      };
+    }
+
+    async function requestPermissionAndEnumerate() {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error('navigator.mediaDevices.getUserMedia() is not available in this browser.');
+      }
+
+      setStatus('Requesting camera permission...');
+      const tempStream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: { ideal: 'environment' } }
+      });
+
+      tempStream.getTracks().forEach(track => track.stop());
+      setStatus('Permission granted. Camera labels should now be visible.');
+      await enumerateCameras();
+    }
+
+    async function enumerateCameras() {
+      if (!navigator.mediaDevices?.enumerateDevices) {
+        throw new Error('navigator.mediaDevices.enumerateDevices() is not available in this browser.');
+      }
+
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      videoInputs = devices.filter(device => device.kind === 'videoinput');
+
+      els.cameraSelect.innerHTML = '';
+      els.deviceList.innerHTML = '';
+
+      if (videoInputs.length === 0) {
+        els.deviceList.textContent = 'No video inputs returned by enumerateDevices().';
+      }
+
+      videoInputs.forEach((device, index) => {
+        const label = device.label || `(unlabeled camera ${index + 1}; grant permission first)`;
+
+        const option = document.createElement('option');
+        option.value = device.deviceId;
+        option.textContent = `${index + 1}. ${label}`;
+        els.cameraSelect.appendChild(option);
+
+        const card = document.createElement('div');
+        card.className = 'device';
+
+        card.innerHTML = `
+          <strong>${index + 1}. ${escapeHtml(label)}</strong>
+          <small>deviceId: ${escapeHtml(device.deviceId)}</small>
+          <small>groupId: ${escapeHtml(device.groupId || '')}</small>
+        `;
+
+        const openButton = document.createElement('button');
+        openButton.type = 'button';
+        openButton.textContent = 'Open this camera';
+        openButton.addEventListener('click', () => run(() => openByDeviceId(device.deviceId)));
+
+        card.appendChild(document.createElement('br'));
+        card.appendChild(openButton);
+        els.deviceList.appendChild(card);
+      });
+
+      lastReport.enumeratedDevicesRaw = devices.map(device => ({
+        kind: device.kind,
+        label: device.label,
+        deviceId: device.deviceId,
+        groupId: device.groupId
+      }));
+
+      log('enumerateDevices()', lastReport.enumeratedDevicesRaw);
+      setStatus(`Found ${videoInputs.length} video input(s).`);
+    }
+
+    async function openWithVideoConstraints(videoConstraints, label) {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error('navigator.mediaDevices.getUserMedia() is not available in this browser.');
+      }
+
+      stopCurrentStream();
+
+      setStatus(`Opening: ${label}`);
+      log('Requested video constraints:', videoConstraints);
+
+      currentStream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: videoConstraints
+      });
+
+      els.video.srcObject = currentStream;
+      await els.video.play();
+
+      const track = getCurrentTrack();
+      setStatus(`Opened: ${track?.label || label}`);
+      updateTrackInfo();
+
+      return currentStream;
+    }
+
+    function openRearIdeal() {
+      return openWithVideoConstraints({
+        facingMode: { ideal: 'environment' },
+        width: { ideal: 1920 },
+        height: { ideal: 1080 }
+      }, 'rear camera with facingMode ideal');
+    }
+
+    function openRearExact() {
+      return openWithVideoConstraints({
+        facingMode: { exact: 'environment' },
+        width: { ideal: 1920 },
+        height: { ideal: 1080 }
+      }, 'rear camera with facingMode exact');
+    }
+
+    function openByDeviceId(deviceId) {
+      if (!deviceId) {
+        throw new Error('No deviceId selected. Enumerate cameras first.');
+      }
+
+      return openWithVideoConstraints({
+        deviceId: { exact: deviceId },
+        width: { ideal: 1920 },
+        height: { ideal: 1080 }
+      }, `exact deviceId ${deviceId}`);
+    }
+
+    function saveSelectedAs1x() {
+      const selected = els.cameraSelect.value;
+
+      if (!selected) {
+        setStatus('No selected camera to save. Enumerate cameras first.', 'warn');
+        return;
+      }
+
+      localStorage.setItem(SAVED_1X_KEY, selected);
+      refreshSaved1xUi();
+      setStatus('Saved selected camera as the local 1× candidate for this browser origin.');
+    }
+
+    function openSaved1x() {
+      const saved = localStorage.getItem(SAVED_1X_KEY);
+
+      if (!saved) {
+        throw new Error('No saved 1× candidate. Open the true 1× camera first, then tap “Save selected as 1× candidate”.');
+      }
+
+      return openByDeviceId(saved);
+    }
+
+    async function applyZoom(value) {
+      const track = getCurrentTrack();
+
+      if (!track) {
+        throw new Error('No active video track.');
+      }
+
+      const capabilities = typeof track.getCapabilities === 'function' ? track.getCapabilities() : {};
+
+      if (!capabilities.zoom) {
+        throw new Error('This active track does not expose zoom capability. Try another rear camera entry or use exact deviceId selection.');
+      }
+
+      const numericValue = Number(value);
+      const min = Number(capabilities.zoom.min ?? numericValue);
+      const max = Number(capabilities.zoom.max ?? numericValue);
+
+      if (numericValue < min || numericValue > max) {
+        throw new Error(`zoom=${numericValue} is outside the exposed range ${min}–${max}.`);
+      }
+
+      log('Applying zoom constraint:', numericValue);
+      await track.applyConstraints({ advanced: [{ zoom: numericValue }] });
+      updateTrackInfo();
+      setStatus(`Applied zoom = ${numericValue}`);
+    }
+
+    function takeSnapshot() {
+      if (!currentStream || !els.video.videoWidth || !els.video.videoHeight) {
+        throw new Error('No active video frame to snapshot.');
+      }
+
+      const width = els.video.videoWidth;
+      const height = els.video.videoHeight;
+      els.snapshot.width = width;
+      els.snapshot.height = height;
+      els.snapshot.style.display = 'block';
+
+      const ctx = els.snapshot.getContext('2d');
+      ctx.drawImage(els.video, 0, 0, width, height);
+
+      setStatus(`Snapshot taken at ${width}×${height}. Use it to compare field of view between camera entries.`);
+    }
+
+    async function copyReport() {
+      const report = makeBaseReport();
+      const text = json(report);
+
+      if (!navigator.clipboard?.writeText) {
+        els.log.textContent = text + '\n\n' + els.log.textContent;
+        setStatus('Clipboard API is not available. Report has been inserted at the top of the log.', 'warn');
+        return;
+      }
+
+      await navigator.clipboard.writeText(text);
+      setStatus('Copied camera report to clipboard.');
+    }
+
+    async function run(action) {
+      try {
+        await action();
+      } catch (error) {
+        console.error(error);
+        setStatus(`ERROR: ${error.name || 'Error'}: ${error.message || error}`, 'error');
+      }
+    }
+
+    els.btnPermission.addEventListener('click', () => run(requestPermissionAndEnumerate));
+    els.btnEnumerate.addEventListener('click', () => run(enumerateCameras));
+    els.btnOpenRearIdeal.addEventListener('click', () => run(openRearIdeal));
+    els.btnOpenRearExact.addEventListener('click', () => run(openRearExact));
+    els.btnStop.addEventListener('click', () => {
+      stopCurrentStream();
+      setStatus('Stopped active stream.');
+    });
+    els.btnOpenSelected.addEventListener('click', () => run(() => openByDeviceId(els.cameraSelect.value)));
+    els.btnSave1x.addEventListener('click', saveSelectedAs1x);
+    els.btnOpenSaved1x.addEventListener('click', () => run(openSaved1x));
+    els.btnZoom1.addEventListener('click', () => run(() => applyZoom(1)));
+    els.btnSnapshot.addEventListener('click', () => run(takeSnapshot));
+    els.btnCopyReport.addEventListener('click', () => run(copyReport));
+    els.btnClearLog.addEventListener('click', () => {
+      els.log.textContent = '';
+      setStatus('Log cleared.');
+    });
+
+    els.zoomSlider.addEventListener('input', () => {
+      els.zoomReadout.textContent = `selected ${els.zoomSlider.value}`;
+    });
+
+    els.zoomSlider.addEventListener('change', () => {
+      run(() => applyZoom(els.zoomSlider.value));
+    });
+
+    navigator.mediaDevices?.addEventListener?.('devicechange', () => {
+      log('devicechange event fired');
+      run(enumerateCameras);
+    });
+
+    log('Initial supported constraints:', navigator.mediaDevices?.getSupportedConstraints?.() ?? {});
+    refreshSaved1xUi();
+    updateTrackInfo();
+  </script>
+</body>
+</html>
